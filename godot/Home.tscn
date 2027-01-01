@@ -1,0 +1,30 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
+
+[node name="Home" type="Node3D"]
+script = ExtResource("1_game")
+
+[node name="Sky" type="WorldEnvironment" parent="."]
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+shadow_enabled = true
+shadow_bias = 0.025
+shadow_normal_bias = 0.6
+directional_shadow_max_distance = 45.0
+
+[node name="Planet" type="Node3D" parent="."]
+
+[node name="Props" type="Node3D" parent="Planet"]
+
+[node name="Wildlife" type="Node3D" parent="Planet"]
+
+[node name="Tractor" type="Node3D" parent="."]
+
+[node name="Camera" type="Camera3D" parent="."]
+current = true
+near = 0.035
+far = 650.0
+fov = 60.0
+
+[node name="HUD" type="CanvasLayer" parent="."]
