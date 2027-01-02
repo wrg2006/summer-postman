@@ -1,13 +1,23 @@
 extends RefCounted
 const Geo=preload("res://scripts/globe.gd")
 const NORMAL=5.5
+const MINI_DEFAULT=16.2
 const MINIMUM=3.5
 const MAXIMUM=20.
 const CLOSE=1.32
+const MIN_SENSE=.01
+const FIRST_DEFAULT=.20
+const ORBIT_DEFAULT=.12
+const OLD_DEFAULT=.45
 var cam:Camera3D
 var attr=CameraAttributesPractical.new()
 var forward_plus=RenderingServer.get_current_rendering_method()=="forward_plus"
 var third=false
+var miniature=false
+var mini_zoom=MINI_DEFAULT
+var mini_distance=MINI_DEFAULT
+var mini_mix=0.
+var tilt_filter:ColorRect
 var fixed_gaze=false
 var yaw=0.
 var desired_yaw=0.
@@ -15,7 +25,9 @@ var pitch=0.
 var desired_pitch=0.
 var distance=5.5
 var zoom=5.5
-var sensitivity=.45
+var sensitivity=FIRST_DEFAULT
+var orbit_sensitivity=ORBIT_DEFAULT
+var stick_sensitivity=OLD_DEFAULT
 var spin=0.
 var tilt=0.
 var photo=false
@@ -36,8 +48,18 @@ var animate=true
 func _init(lens):
 	cam=lens
 	cam.attributes=attr
+	if not forward_plus:
+		# Compatibility lacks native DOF. Draw after the world and before the HUD.
+		tilt_filter=ColorRect.new()
+		tilt_filter.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		tilt_filter.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		tilt_filter.material=ShaderMaterial.new()
+		tilt_filter.material.shader=preload("res://shaders/miniature.gdshader")
+		tilt_filter.hide()
+		cam.add_child(tilt_filter)
 
 func reset():
+	mini_mix=0.
 	third=false
 	fixed_gaze=false
 	photo=false
@@ -56,6 +78,7 @@ func reset():
 func change_view():
 	# Transition within each camera mode. Never cross the rider's head.
 	third=not third
+	mini_mix=1. if miniature and third else 0.
 	fixed_gaze=false
 	yaw=0.
 	pitch=0.
@@ -78,17 +101,39 @@ func rider_yaw()->float:
 	if fixed_gaze and absf(sin(desired_yaw))>.10:fixed_gaze=false
 	return 0. if fixed_gaze else wrapf(yaw,-PI,PI)
 
+func load_sensitivity(prefs:ConfigFile):
+	# Older versions shared a single value across both views and the right stick.
+	stick_sensitivity=clampf(prefs.get_value("play","sensitivity",OLD_DEFAULT),.2,1.)
+	var first=FIRST_DEFAULT if is_equal_approx(stick_sensitivity,OLD_DEFAULT) else stick_sensitivity
+	sensitivity=clampf(prefs.get_value("play","mouse_first",first),MIN_SENSE,1.)
+	orbit_sensitivity=clampf(prefs.get_value("play","mouse_third",ORBIT_DEFAULT),MIN_SENSE,1.)
+
+# Give slow settings more room on the track, keeping degrees per pixel linear in the displayed percentage.
+static func sense_at(position:float)->float:
+	var p=clampf(position,0.,1.)
+	return snappedf(lerpf(MIN_SENSE,1.,p*p),.01)
+
+static func sense_position(value:float)->float:
+	return sqrt(clampf(inverse_lerp(MIN_SENSE,1.,value),0.,1.))
+
 func motion(pixels:Vector2, touchscreen:=false):
-	var gain=sensitivity*.0031
+	var gain=(orbit_sensitivity if third or photo else sensitivity)*.0031
 	if touchscreen:
 		gain=4.0/minf(cam.get_viewport().get_visible_rect().size.x,cam.get_viewport().get_visible_rect().size.y)
-	if photo: gain*=.87 if touchscreen else 1.76
-	desired_yaw-=pixels.x*gain
+		if photo:gain*=.87
+	_look(pixels*gain)
+
+func stick_motion(axis:Vector2,dt:float):
+	_look(axis*(dt*1190.*.0031*stick_sensitivity))
+
+func _look(delta:Vector2):
+	desired_yaw-=delta.x
 	if not (third or photo): desired_yaw=clampf(desired_yaw,-PI+.036,PI-.036)
-	desired_pitch=clampf(desired_pitch-pixels.y*gain*.81,-1.2 if photo else -.89,.47 if photo else 1.33)
+	desired_pitch=clampf(desired_pitch-delta.y*.81,-1.2 if photo else -.89,.47 if photo else 1.33)
 
 func scroll(steps:float):
 	if photo: portrait_zoom=clampf(portrait_zoom*exp(steps*.093),CLOSE,17.)
+	elif third and miniature: mini_zoom=clampf(mini_zoom*exp(steps*.099),10.,24.)
 	elif third: zoom=clampf(zoom*exp(steps*.099),MINIMUM,MAXIMUM)
 
 func zoom_default():
@@ -97,7 +142,11 @@ func zoom_default():
 		portrait_height=1.48
 		portrait_fov=34.
 		shoulder=0.
+	elif third and miniature: mini_zoom=MINI_DEFAULT
 	else: zoom=NORMAL
+
+func follow_distance()->float:
+	return lerpf(distance,mini_distance,mini_mix) if third and not photo else distance
 
 func use_photo(start:bool):
 	if start==photo: return
@@ -144,7 +193,32 @@ func _focus(enable,focus,strength):
 	attr.dof_blur_near_transition=maxf(.06,focus-.52)
 	attr.dof_blur_amount=strength
 
+func _miniature_view(dt:float,absolute:Vector3,up:Vector3,f:Vector3,aspect:float):
+	mini_distance=Geo.tween(mini_distance,mini_zoom,13.,dt)
+	var angle=clampf(.63-pitch*.52,.32,1.18)
+	var axis=f.rotated(up,yaw)*cos(angle)-up*sin(angle)
+	var aim=absolute+up*1.35-f*.498
+	var eye=aim-axis*mini_distance
+	var frame=Basis.looking_at(axis,up)
+	cam.global_transform=cam.global_transform.interpolate_with(Transform3D(frame,eye),mini_mix)
+	cam.fov=lerpf(cam.fov,39.+13.*(1.-smoothstep(.55,1.,aspect)),mini_mix)
+	# Axial depth stays locked to the vehicle, even during orbit and zoom.
+	var focus=(cam.global_position-absolute-up*.97).dot(cam.global_basis.z)
+	if forward_plus:
+		attr.dof_blur_far_enabled=true
+		attr.dof_blur_near_enabled=true
+		attr.dof_blur_far_distance=focus+1.35
+		attr.dof_blur_near_distance=focus-1.55
+		attr.dof_blur_far_transition=maxf(4.,focus*.48)
+		attr.dof_blur_near_transition=maxf(5.,focus*.68)
+		attr.dof_blur_amount=.28*mini_mix
+	else:
+		tilt_filter.show()
+		tilt_filter.material.set_shader_parameter("strength",mini_mix)
+		tilt_filter.material.set_shader_parameter("band",clampf(2./mini_distance,.105,.20))
+
 func update(t:float,dt:float,mode:String,drive,pose:Basis):
+	if tilt_filter and (not third or photo or mode!="play"):tilt_filter.hide()
 	var absolute=pose.y*Geo.R
 	var up=pose.y
 	var f=-pose.z
@@ -186,7 +260,7 @@ func update(t:float,dt:float,mode:String,drive,pose:Basis):
 		_focus(false,0.,0.)
 		return
 	if mode=="play" or photo:
-		if edge!=0: desired_yaw+=edge*dt
+		if edge!=0: desired_yaw+=edge*dt*minf(orbit_sensitivity/OLD_DEFAULT,1.)
 		var rate=17. if photo else 23.
 		yaw+=clampf((desired_yaw-yaw)*(1.-exp(-dt*rate)),-dt*8.6,dt*8.6)
 		if absf(yaw)>TAU*32.:
@@ -212,7 +286,11 @@ func update(t:float,dt:float,mode:String,drive,pose:Basis):
 		cam.fov=portrait_fov+((16.+vertical_wide) if portrait else 0.)
 		_focus(true,distance,blur)
 		return
-	_focus(false,0.,0.)
+	var target=1. if third and miniature else 0.
+	mini_mix=move_toward(mini_mix,target,dt*3.6) if animate else target
+	if mini_mix==0.:
+		if tilt_filter:tilt_filter.hide()
+		_focus(false,0.,0.)
 	if not third:
 		cam.global_transform=Transform3D(pose,absolute+up*(1.637+.51*bob)-f*.469)
 		cam.rotate_object_local(Vector3.UP,yaw)
@@ -233,3 +311,4 @@ func update(t:float,dt:float,mode:String,drive,pose:Basis):
 		cam.look_at(center+look*distance*lerpf(.33-close*.114,.043,front),up)
 		cam.rotate_object_local(Vector3.BACK,rolling*.46)
 		cam.fov=(60. if portrait else 55.8)+wide*4.+close*2.9-4.2*front+intensity*1.25
+		if mini_mix>0.:_miniature_view(dt,absolute,up,f,aspect)

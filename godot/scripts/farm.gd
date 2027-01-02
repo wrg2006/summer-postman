@@ -1,6 +1,5 @@
 extends RefCounted
 const Geo=preload("res://scripts/globe.gd")
-const BLOCKERS={"tree":2.13,"house":3.44,"windmill":2.42,"hay":1.2}
 var props=[]
 var crowns=[]
 var map_trees=false
@@ -32,7 +31,7 @@ func _init(parent:Node3D,kit,data):
 		obj.visible=false
 		parent.add_child(obj)
 		var id="tree" if key.begins_with("tree") else key
-		props.append([obj,q,BLOCKERS.get(id,0.)*o[4],id in ["house","windmill"]])
+		props.append([obj,q,id in ["house","windmill"]])
 		if id=="tree":
 			# The detailed and map versions each contain a complete tree.
 			var group=obj.find_child("Node2",true,false)
@@ -147,12 +146,9 @@ func refresh_cap(radial:Vector3,eye_range:float):
 		if entry[1].dot(radial)>limit:nearby.append(entry)
 		elif entry[0].visible:entry[0].hide()
 
-func update(t,dt,pose:Transform3D,cam,overview:bool,chase:bool,weather):
+func update(t,dt,pose:Transform3D,cam,overview:bool,weather):
 	var car=pose.origin
 	var up=pose.basis.y
-	var at=car+up*1.33
-	var arm=cam.global_position-at
-	var al=arm.length_squared()
 	var eye:Vector3=cam.global_position
 	var radial=eye.normalized() if eye.length_squared()>1. else up
 	# Cover the tallest windmill, rotating sails and smoke, at any zoom.
@@ -167,11 +163,8 @@ func update(t,dt,pose:Transform3D,cam,overview:bool,chase:bool,weather):
 	for entry in nearby:
 		var obj=entry[0]
 		var q=entry[1]
-		var show=q.dot(radial)>(tower_limit if entry[3] else tree_limit)
-		if show and chase and entry[2]>0. and al>.5:
-			var mid=q*(Geo.R+1.91)-at
-			var u=mid.dot(arm)/al
-			if u>.045 and (mid-arm*minf(u,1.)).length()<entry[2]: show=false
+		# Cull only beyond the horizon. Foreground geometry occludes the rider normally.
+		var show=q.dot(radial)>(tower_limit if entry[2] else tree_limit)
 		if obj.visible!=show: obj.visible=show
 	for rotor in rotors:
 		if rotor.is_visible_in_tree():

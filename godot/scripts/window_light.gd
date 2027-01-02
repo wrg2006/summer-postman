@@ -33,7 +33,7 @@ static func glass(model:String):
 			if i%2==0:pane(st,yaw,0,3.57,2.045,.69,.69,1)
 		pane(st,PI,0,1.64,2.088,.908,1.12)
 		pane(st,0,0,1.898,2.182,.613,.708,3,0.,1)
-		pane(st,0,.601,2.267,2.491,.18,.189,2)
+		# The cottage's curved milk-glass shade now emits directly behind its guards.
 	else:
 		for i in 5:
 			var yaw=i*TAU/5.

@@ -275,11 +275,19 @@ func dashboard():
 			x-=62. if small else 76.
 	if game.zoom_time>0. and game.lens.third:
 		shape(Rect2(v.x*.5-77,y-22,154,44),NIGHT,22)
-		label("%.1f m"%game.lens.distance,v.x*.5,y,22,LIGHT)
+		label("%.1f m"%game.lens.follow_distance(),v.x*.5,y,22,LIGHT)
 
 func clock(hour):
 	var mins=roundi(hour*60.)%1440
 	return "%02d:%02d"%[mins/60,mins%60]
+
+func mouse_slider(id,title,x,y,value):
+	label(title,x-222,y,19,INK,-1)
+	slider(id,x-64,y,201,game.CameraRig.sense_position(value))
+	label("%d%%"%roundi(value*100),x+222,y,21,INK,1)
+	if not touch and pressed=="" and hits[id].has_point(pointer/unit):
+		hint="鼠标灵敏度    滚轮微调    中键重置"
+
 func menu():
 	draw_rect(Rect2(Vector2.ZERO,v),Color("0f252787"))
 	var x=v.x*.5
@@ -294,18 +302,18 @@ func menu():
 	if touch:
 		rows=[["左手转向，右手前进和倒车",""],["点喇叭，让动物提前让路",""],["单指滑动环视，双指缩放",""],["点取景框切换第一人称和跟车",""],["点人像查看正面和背面",""],["点天气图标切换时间与天气",""],["点相机拍照，点星球看地图",""]]
 	for j in rows.size():
-		var yy=y+100+j*37
+		var yy=y+94+j*34
 		label(rows[j][0],x-222,yy,20,INK,-1)
 		label(rows[j][1],x+222,yy,19,MUTED,1)
-		draw_line(Vector2(x-221,yy+18),Vector2(x+221,yy+18),Color("dcdcca"),1)
-	label("鼠标灵敏度",x-220,y+373,20,INK,-1)
-	slider("sense",x-75,y+373,209,(game.lens.sensitivity-.2)/.8)
-	label("%d%%"%roundi(game.lens.sensitivity*100),x+222,y+373,21,INK,1)
-	label("画面",x-220,y+428,20,INK,-1)
+		draw_line(Vector2(x-221,yy+16),Vector2(x+221,yy+16),Color("dcdcca"),1)
+	mouse_slider("sense","鼠标 · 第一人称",x,y+342,game.lens.sensitivity)
+	mouse_slider("orbit_sense","鼠标 · 第三人称",x,y+386,game.lens.orbit_sensitivity)
+	label("画面",x-220,y+438,20,INK,-1)
 	for j in 3:
-		button("quality"+str(j),["流畅","均衡","精致"][j],x-81+j*122,y+428,108,42,3 if j==game.quality else 2,"",19)
-	button("guide","转向辅助",x-116,y+486,211,42,2,"check" if game.drive.guided else "",18)
-	button("motion","镜头缓动",x+115,y+486,211,42,2,"check" if game.lens.animate else "",18)
+		button("quality"+str(j),["流畅","均衡","精致"][j],x-81+j*122,y+438,108,42,3 if j==game.quality else 2,"",19)
+	button("guide","转向辅助",x-154,y+492,136,42,2,"check" if game.drive.guided else "",18)
+	button("motion","镜头缓动",x-10,y+492,136,42,2,"check" if game.lens.animate else "",18)
+	button("miniature","微缩视角" if touch else "微缩视角 G",x+144,y+492,156,42,3 if game.lens.miniature else 2,"check" if game.lens.miniature else "",18)
 	button("back2","继续驾驶" if play else "返回首页",x,y+557,438,57,0,"play",24)
 	if play:
 		button("restart","重新开始",x-112,y+614,182,36,4,"redo",18)

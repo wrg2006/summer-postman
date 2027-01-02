@@ -24,7 +24,7 @@ func make(model: String, variant := 0) -> Node3D:
 			continue
 		for index in part.mesh.get_surface_count():
 			var name=part.mesh.surface_get_material(index).resource_name
-			var mat=get_finish(name,variant)
+			var mat=get_finish(name,variant,model in ["house","windmill"] and name=="Plaster")
 			if name=="Yarn":
 				part.set_layer_mask_value(2,true)
 			if name=="Linen":
@@ -46,8 +46,9 @@ func make(model: String, variant := 0) -> Node3D:
 func tex(tag: String):
 	return load("res://assets/art/"+tag+".png")
 
-func get_finish(tag: String,variant: int) -> ShaderMaterial:
+func get_finish(tag: String,variant: int,cottage:=false) -> ShaderMaterial:
 	var id=tag if tag!="Coat" else "coat"+str(variant%4)
+	if cottage:id="Cottage"
 	if materials.has(id): return materials[id]
 	var mat=ShaderMaterial.new()
 	materials[id]=mat
@@ -77,7 +78,14 @@ func get_finish(tag: String,variant: int) -> ShaderMaterial:
 			mat.set_shader_parameter("grain",tex(s+"_n"))
 			mat.set_shader_parameter("rough",tex(s+"_r"))
 		if kind==2 or (kind>=4 and kind<10):
-			mat.set_shader_parameter("paint",tex(id))
+			mat.set_shader_parameter("paint",tex("Plaster" if cottage else id))
+		if cottage:
+			mat.set_shader_parameter("facade",true)
+			mat.set_shader_parameter("patina",tex("facade"))
+			mat.set_shader_parameter("beads",tex("cottage"))
+			mat.set_shader_parameter("rough",tex("mill_detail"))
+		elif tag=="Coat":
+			mat.set_shader_parameter("rough",tex("coat_detail"))
 		if tag=="Twine": mat.set_shader_parameter("repeat_x",60.0)
 	return mat
 

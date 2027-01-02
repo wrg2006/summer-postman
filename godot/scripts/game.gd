@@ -15,7 +15,7 @@ const Effects=preload("res://scripts/effects.gd")
 const Snapshot=preload("res://scripts/snapshot.gd")
 const HUD=preload("res://scripts/hud.gd")
 const Geo=preload("res://scripts/globe.gd")
-const SLIDERS=["hour","sense","height","fov","blur"]
+const SLIDERS=["hour","sense","orbit_sense","height","fov","blur"]
 const STEER=["left","right","reverse_drive","throttle"]
 var booting=true
 var kit
@@ -83,10 +83,11 @@ func load_options():
 	var sec="play"
 	var initial=2 if web and not touch else weather.quality
 	quality=clampi(user_prefs.get_value(sec,"quality",initial),0,2)
-	lens.sensitivity=clampf(user_prefs.get_value(sec,"sensitivity",.45),.2,1.)
+	lens.load_sensitivity(user_prefs)
 	weather.set_planetary(user_prefs.get_value(sec,"planetary",true))
 	weather.lightning.enabled=user_prefs.get_value(sec,"lightning",true)
 	lens.animate=user_prefs.get_value(sec,"motion",true)
+	lens.miniature=user_prefs.get_value(sec,"miniature",false)
 	drive.guided=user_prefs.get_value(sec,"guide",true)
 	sfx.sound=user_prefs.get_value(sec,"effects",true)
 	sfx.music=user_prefs.get_value(sec,"music",true)
@@ -94,7 +95,9 @@ func load_options():
 
 func save_options():
 	if benchmark:return
-	var options={"planetary":weather.planetary,"lightning":weather.lightning.enabled,"guide":drive.guided,"sensitivity":lens.sensitivity,"motion":lens.animate,"music":sfx.music,"effects":sfx.sound,"quality":quality}
+	var options={"planetary":weather.planetary,"lightning":weather.lightning.enabled,"guide":drive.guided,
+		"mouse_first":lens.sensitivity,"mouse_third":lens.orbit_sensitivity,"miniature":lens.miniature,
+		"motion":lens.animate,"music":sfx.music,"effects":sfx.sound,"quality":quality}
 	for id in options:user_prefs.set_value("play",id,options[id])
 	user_prefs.save("user://settings.cfg")
 
@@ -168,6 +171,7 @@ func clear_controls():
 	ui.pressed=""
 
 func set_mouse():
+	lens.edge=0.
 	var capture=mode=="play" and not touch and not input_free and not benchmark
 	var new_mode=Input.MOUSE_MODE_CAPTURED if capture else Input.MOUSE_MODE_VISIBLE
 	if Input.mouse_mode!=new_mode:
@@ -235,6 +239,11 @@ func action(id:String):
 			save_options()
 		"guide":drive.guided=not drive.guided
 		"motion":lens.animate=not lens.animate
+		"miniature":
+			if mode!="pause" and not (mode=="play" and lens.third):return
+			lens.miniature=not lens.miniature
+			save_options()
+			if mode=="play":ui.say("微缩视角" if lens.miniature else "普通跟车",1.5)
 		"horn":
 			if mode=="play" and horn_time<=0:
 				horn_time=.85
@@ -247,7 +256,7 @@ func action(id:String):
 			if mode!="play":return
 			lens.change_view()
 			zoom_time=0.
-			ui.say(("单指环绕   双指缩放" if touch else "自由环绕    F 看正面    滚轮缩放") if lens.third else "驾驶视角",2.4)
+			ui.say(("单指环绕   双指缩放" if touch else "G 切换微缩    F 看正面    滚轮缩放") if lens.third else "驾驶视角",2.4)
 		"reverse","rear":
 			if mode in ["play","photo"]:
 				lens.turn(id=="reverse")
@@ -312,7 +321,8 @@ func adjust(id,value):
 		"hour":
 			weather.auto_cycle=false
 			weather.at_time(snappedf(value*23.95,.05),true)
-		"sense": lens.sensitivity=snappedf(.2+value*.8,.01)
+		"sense":lens.sensitivity=CameraRig.sense_at(value)
+		"orbit_sense":lens.orbit_sensitivity=CameraRig.sense_at(value)
 		"height":lens.portrait_height=.45+value*1.85
 		"fov":lens.portrait_fov=20.+value*50.
 		"blur":lens.blur=value*.86
@@ -339,6 +349,7 @@ func release_at(finger,pos):
 		var id=active_inputs[finger]
 		active_inputs.erase(finger)
 		ui.pressed=""
+		if id in ["sense","orbit_sense"]:save_options()
 		if id==ui.hit(pos) and id not in SLIDERS and id not in STEER and id!="horn":action(id)
 	if drags.has(finger):
 		drags.erase(finger)
@@ -387,6 +398,8 @@ func _input(e):
 			KEY_M:action("map")
 			KEY_T:action("time")
 			KEY_C:action("view")
+			KEY_G:
+				if mode=="play":action("miniature")
 			KEY_V:action("photo")
 			KEY_R:action("rear")
 			KEY_F:action("reverse")
@@ -422,6 +435,18 @@ func _input(e):
 			if mode=="play":set_mouse()
 		if e is InputEventMouseButton:
 			if e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN,MOUSE_BUTTON_MIDDLE]:
+				if mode=="pause" and e.pressed:
+					var id=ui.hit(e.position)
+					if id in ["sense","orbit_sense"]:
+						var first=id=="sense"
+						var value=lens.sensitivity if first else lens.orbit_sensitivity
+						if e.button_index==MOUSE_BUTTON_MIDDLE:
+							value=CameraRig.FIRST_DEFAULT if first else CameraRig.ORBIT_DEFAULT
+						else:
+							value+=.01 if e.button_index==MOUSE_BUTTON_WHEEL_UP else -.01
+						adjust(id,CameraRig.sense_position(value))
+						save_options()
+					return
 				if not e.pressed or mode not in ["play","photo"]:return
 				if e.button_index==MOUSE_BUTTON_MIDDLE:lens.zoom_default()
 				else:lens.scroll(maxf(.15,e.factor)*(-1 if e.button_index==MOUSE_BUTTON_WHEEL_UP else 1))
@@ -443,6 +468,7 @@ func _input(e):
 					if Input.mouse_mode!=Input.MOUSE_MODE_CAPTURED and lens.third:
 						var p=e.position/get_viewport().get_visible_rect().size
 						lens.edge=-signf(p.x-.5)*smoothstep(.89,.995,absf(p.x*2.-1.))*2.1
+					else:lens.edge=0.
 			else:
 				ui.pointer=e.position
 				drag_at(-1,e.position)
@@ -462,7 +488,7 @@ func _physics_process(dt):
 	if not Input.get_connected_joypads().is_empty():
 		if absf(throttle)<.01:throttle=clampf(axis(JOY_AXIS_TRIGGER_RIGHT)-axis(JOY_AXIS_TRIGGER_LEFT)-axis(JOY_AXIS_LEFT_Y),-1.,1.)
 		if absf(turn)<.01:turn=axis(JOY_AXIS_LEFT_X)
-		lens.motion(Vector2(axis(JOY_AXIS_RIGHT_X),axis(JOY_AXIS_RIGHT_Y))*dt*1190.)
+		lens.stick_motion(Vector2(axis(JOY_AXIS_RIGHT_X),axis(JOY_AXIS_RIGHT_Y)),dt)
 	drive.step(dt,throttle,turn,Input.is_key_pressed(KEY_SHIFT) or Input.is_physical_key_pressed(KEY_B))
 
 func _process(delta):
@@ -490,10 +516,10 @@ func render_step(dt:float):
 	weather.update(elapsed,dt,$Camera,lens.horizon if weather.planetary else lens.sky_frame,overview)
 	kit.light(elapsed,weather.light,weather.climate,weather.wind)
 	tractor.update(elapsed,drive.steering,drive.speed,drive.odometer,scene=="play" and not lens.third,weather.lamp_power,scene=="play",sin(celebration*PI),weather.local_time(weather.hour),pose.transposed()*weather.wind,scene=="title",dt)
-	farm.update(elapsed,dt,car,$Camera,overview,(lens.third or scene in ["photo","title"]) and not overview,weather)
+	farm.update(elapsed,dt,car,$Camera,overview,weather)
 	window_light.update($Camera,weather,overview)
 	farm.marker(elapsed,drive,$Camera,overview,scene in ["map","play"])
-	var near=fauna.update(elapsed,dt,drive,overview,lens.distance,$Camera.global_position)
+	var near=fauna.update(elapsed,dt,drive,overview,lens.follow_distance(),$Camera.global_position)
 	field.update(dt,elapsed,car.origin,$Camera,weather,overview,near)
 	effects.update(elapsed,dt,scene,lens.horizon,car,weather,$Camera,drive)
 	sfx.update(dt,mode,drive,weather,near)

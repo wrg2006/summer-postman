@@ -12,6 +12,7 @@ uniform vec4 sun = vec4(0.55,0.8,-0.24,1.);
 uniform vec4 climate = vec4(0.);
 uniform vec3 air = vec3(1.,0.,0.);
 uniform int kind;
+uniform bool facade=false;
 uniform float repeat_x = 1.0;
 uniform float seconds;
 uniform vec4 cloth = vec4(0.);
@@ -138,6 +139,78 @@ void fragment(){
 	}else if(kind==3){
 		base=vec3(.86,.98,.14);
 		halo=base*.56;
+	}else if(facade){
+		// UV2.x labels the building finish. UV2.y carries soft occlusion.
+		float finish=round(UV2.x);
+		vec2 plane=abs(n.y)>.64?p.xz:(abs(n.z)>.64?p.xy:p.zy);
+		bool profile=finish==1. && UV.x<.025;
+		vec2 coord=profile ? plane*vec2(.54,.92)+vec2(floor((p.y-.508)/.188)*.243,0.) : UV*2.3;
+		if(finish!=1.)coord=plane*(finish==3.?2.9:.82);
+		if(finish==13.)coord=plane.yx*.83;
+		if(finish==11.)coord=plane*4.;
+		vec3 detail=texture(patina,coord).rgb-.5;
+		float grain_value=finish==1.||finish==13.?detail.r:detail.g;
+		float strength=OUTPUT_IS_SRGB?.54:1.;
+		if(finish==1. || finish==2. || finish==3. || finish==13.){
+			float weight=finish==1.?.62:(finish==2.?.71:.48);
+			if(finish==1. && !profile){
+				// Retain a hint of the old painted knots on frames and shutters.
+				vec3 tint=OUTPUT_IS_SRGB?pow(max(COLOR.rgb,vec3(.0001)),vec3(.54)):COLOR.rgb;
+				base=mix(base,tint*(OUTPUT_IS_SRGB?.89:.8),.82);
+			}
+			base*=1.+grain_value*weight*strength;
+			if(finish==2. && p.y<.41){
+				// A lime wash softens the old dark stone mottling on the plinth.
+				vec3 wash=OUTPUT_IS_SRGB?pow(max(COLOR.rgb,vec3(.0001)),vec3(.54)):COLOR.rgb;
+				base=mix(base,wash*(.84+grain_value*.44),.53);
+			}
+			r=clamp((finish==1.?.66:.84)-grain_value*.29,.44,.97);
+			spec=finish==1.?.35:.23;
+		}else if(finish==4. || finish==5.){
+			bool leaf=finish==4.;
+			r=leaf?.61:.77;
+			spec=leaf?.36:.25;
+			fuzz=leaf?.09:.19;
+			halo=base*(leaf?.085:.13)*brightness;
+		}else if(finish==6.){
+			metal=.54;
+			r=.46;
+		}else if((finish>=7. && finish<=10.) || finish==14.){
+			// Packed material data: fired clay, brick, painted pine, oak.
+			vec2 sample_at=plane;
+			if(finish==7.)sample_at=abs(n.y)>.45?p.xz*vec2(1.6,1.3):plane*1.6;
+			if(finish==8.)sample_at=plane*2.3;
+			if(finish==9.)sample_at=plane*1.05;
+			if(finish==10.)sample_at=plane*vec2(.86,1.16);
+			if(finish==14.)sample_at=plane.yx*1.2;
+			vec4 grain_set=texture(beads,sample_at)-.5;
+			float field=finish==7.?grain_set.r:(finish==8.?grain_set.g:(finish==9.?grain_set.b:grain_set.a));
+			float grain_amount=finish==8.?1.23:(finish==9.?.68:.85);
+			base*=1.+strength*grain_amount*field;
+			r=(finish==8.?.91:(finish==9.?.55:.74))-.27*field;
+			spec=finish==9.?.41:.28;
+		}else if(finish==11.){
+			metal=.64;
+			r=.38-.34*detail.b;
+			spec=.58;
+			base*=1.+detail.b*.57*strength;
+			halo=base*(.09+.12*fresnel)*brightness;
+		}else if(finish==12.){
+			r=.39;
+			float lamp_core=1.-smoothstep(.012,.099,abs(p.y-2.259));
+			halo=vec3(1.,.55,.177)*(.13+night*(1.5+1.35*lamp_core));
+		}else if(finish>=15.){
+			vec3 grain_set=texture(rough,plane*(finish==15.?1.42:(finish==16.?1.05:(finish==18.?.53:3.6)))).rgb-.5;
+			float field=finish==15.?grain_set.r:(finish==16.?grain_set.g:grain_set.b);
+			if(finish==18.)field=.54*grain_set.g+.53*detail.g;
+			base*=1.+field*strength*(finish==16.?1.25:.9);
+			r=.89-.18*field;
+			fuzz=finish==16.?0.:.29;
+			spec=.22;
+		}
+		float contour=mix(1.,UV2.y,strength);
+		base*=contour;
+		halo*=contour;
 	}else if(kind==5){
 		base*=OUTPUT_IS_SRGB?vec3(.901,.946,.88):vec3(1.04,1.05,.93);
 		halo=base*.185*brightness;
@@ -147,6 +220,25 @@ void fragment(){
 		r=.96;
 		spec=.24;
 		halo+=base*.065*brightness;
+		if(kind==6){
+			// Each four-unit UV strip identifies a material in the bind pose.
+			float part=floor(UV2.x*.25);
+			if(part>=1. && part<=4.){
+				vec2 st=vec2(UV2.x-part*4.,UV2.y);
+				vec4 fields=texture(rough,st*(part==1.?1.24:(part==2.?1.85:3.25)))-.5;
+				float fiber=part==1.?fields.r:(part==2.?fields.g:(part==3.?fields.b:fields.a));
+				base*=1.+fiber*(OUTPUT_IS_SRGB?.45:.85);
+				fuzz=part==4.?0.:(part==1.?.38:.68);
+				r=(part==4.?.49:.91)-.26*fiber;
+				spec=part==4.?.42:.22;
+				halo+=base*fuzz*fresnel*.17*brightness;
+			}else if(part>=5.){
+				fuzz=0.;
+				r=part==5.?.32:(part==6.?.46:.32);
+				spec=part==5.?.29:(part==6.?.38:.57);
+				metal=part==7.?.59:0.;
+			}
+		}
 	}else if(kind==8){
 		NORMAL_MAP=texture(grain,xy).rgb;
 		NORMAL_MAP_DEPTH=.81;
